@@ -44,7 +44,7 @@
     - `live.py`: `/join`, `/live start|stop`, `/memory`.
   - Verify with `tests/test_music.py`.
 
-- [ ] **Step 7 — Dedicated Persistent Panel (`/setup-panel`, `src/vex/panel.py`, `src/vex/cogs/panel.py`)**
+- [x] **Step 7 — Dedicated Persistent Panel (`/setup-panel`, `src/vex/panel.py`, `src/vex/cogs/panel.py`)**
   - Implement persistent `VexPanelView` (5 rows, `custom_id`s registered in `setup_hook`), `VolumesSensitivityModal`, ephemeral `MemoryManagerView` + `AddMemoryModal` / `RemoveMemoryModal`, `manage_guild` permission gate for settings/memory, and `on_message` single-panel channel cleaner.
   - Verify with `tests/test_panel.py` (embed rendering, persistent view states, modal validation, permission gating).
 
