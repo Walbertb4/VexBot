@@ -1,0 +1,32 @@
+# VE.X. (specbot) systemd service for Ubuntu Server (2 GB RAM + Cloudflare WARP)
+#
+# Quick install on Ubuntu (replace YOUR_USER with your Linux username):
+#   sudo cp ~/specbot/docs/vex.service /etc/systemd/system/vex.service
+#   sudo sed -i "s/YOUR_USER/$USER/g" /etc/systemd/system/vex.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now vex
+#
+# Useful commands:
+#   sudo systemctl status vex
+#   sudo systemctl restart vex
+#   journalctl -u vex -f
+
+[Unit]
+Description=VE.X. Discord Voice Assistant & Music Bot
+After=network-online.target warp-svc.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/specbot
+ExecStart=/home/YOUR_USER/specbot/.venv/bin/python /home/YOUR_USER/specbot/main.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+MemoryMax=1500M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
