@@ -14,7 +14,7 @@
   - Update `requirements.txt` to clean direct dependencies (keeping `davey==0.1.7` and `audioop-lts` marker).
   - Verify with `tests/test_settings.py` (load/save/defaults/clamping/memory).
 
-- [ ] **Step 2 — Audio Engine & Wake-Word (`src/vex/audio.py`, `src/vex/wake_word.py`)**
+- [x] **Step 2 — Audio Engine & Wake-Word (`src/vex/audio.py`, `src/vex/wake_word.py`)**
   - Port & clean `audio.py` -> `src/vex/audio.py` with independent live overlay volumes (`music`, `ai`, `chime`, `tts`), `stop_playback(vc)`, `StreamingPCMAudioSource`, and `generate_wake_chime()`.
   - Port `wake_word.py` -> `src/vex/wake_word.py` (shared `sherpa-onnx` engine + per-speaker `VexWakeStream`).
   - Verify with `tests/test_audio.py` (mixing, ducking, per-overlay volume scaling, `stop_playback`).
