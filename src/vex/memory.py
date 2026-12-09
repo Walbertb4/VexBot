@@ -58,6 +58,25 @@ def clear_facts(path: Path = MEMORY_FILE) -> int:
     return count
 
 
+def replace_facts(lines: list[str], path: Path = MEMORY_FILE) -> list[str]:
+    """Replace all saved facts with non-empty, case-insensitive deduplicated lines."""
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in lines:
+        item = str(raw).strip()
+        if not item:
+            continue
+        key = item.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(item)
+        if len(cleaned) >= MAX_FACTS:
+            break
+    _save_facts(cleaned, path)
+    return cleaned
+
+
 def format_memory_prompt(path: Path = MEMORY_FILE) -> str:
     facts = load_facts(path)
     if not facts:

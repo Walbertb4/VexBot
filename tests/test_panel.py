@@ -3,18 +3,21 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
+
+import discord
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from vex.cogs.music import LoopMode, Track
 from vex.cogs.panel import PanelCog
 from vex.panel import (
+    MemoryEditorModal,
     VexPanelView,
-    build_panel_embed,
     has_manage_guild,
     parse_volumes_sensitivity,
 )
-from vex.settings import GuildSettings, SettingsStore
+from vex.settings import SettingsStore
 from vex.voice_coordinator import VoiceCoordinator
 
 
@@ -47,58 +50,62 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(bad_text)
         self.assertIn("whole number", err)
 
-    def test_embed_rendering_and_permission_helper(self) -> None:
-        vc = SimpleNamespace(is_connected=lambda: True, channel=SimpleNamespace(name="Oyun"))
-        guild = SimpleNamespace(id=1, voice_client=vc)
-        cfg = GuildSettings(voice="Puck", language="en", sensitivity=75, music_volume=55, ai_volume=160)
-
-        embed = build_panel_embed(
-            guild,
-            cfg,
-            "live",
-            current_track_title="Daft Punk - Harder",
-            queue_length=3,
-            loop_label="Queue",
-            memory_count=2,
+    async def test_components_v2_container_layout_and_thumbnail(self) -> None:
+        track = Track(
+            title="Daft Punk - Harder",
+            webpage_url="https://www.youtube.com/watch?v=abc",
+            duration=225,
+            thumbnail="https://i.ytimg.com/vi/abc/hqdefault.jpg",
         )
-        fields = {f.name: f.value for f in embed.fields}
-        self.assertEqual(fields["Voice Channel"], "Oyun")
-        self.assertEqual(fields["Mode"], "Continuous Live")
-        self.assertEqual(fields["Memory"], "2 fact(s)")
-        self.assertEqual(fields["Now Playing"], "Daft Punk - Harder")
-        self.assertIn("Music `55%`", fields["Volumes"])
-        self.assertIn("AI `160%`", fields["Volumes"])
+        player = SimpleNamespace(current=track, queue=[track, track], loop_mode=LoopMode.QUEUE)
+        music_cog = SimpleNamespace(get_player=lambda _: player)
+        vc = SimpleNamespace(
+            is_connected=lambda: True,
+            is_paused=lambda: False,
+            channel=SimpleNamespace(name="Oyun"),
+        )
+        guild = SimpleNamespace(id=1, voice_client=vc)
+        self.store.update(1, voice="Puck", language="en", sensitivity=75, music_volume=55, ai_volume=160)
+        self.coord.set_session(1, SimpleNamespace(mode="live", stop=AsyncMock()))
+        bot = SimpleNamespace(
+            settings=self.store,
+            coordinator=self.coord,
+            get_cog=lambda name: music_cog if name == "MusicCog" else None,
+            user=None,
+        )
+
+        view = VexPanelView(bot, guild=guild)
+        self.assertTrue(view.is_persistent())
+        self.assertLessEqual(view.total_children_count, 40)
+        self.assertEqual(view.join_leave_btn.label, "Leave")
+        self.assertEqual(view.live_toggle_btn.label, "Live Session: On")
+        self.assertFalse(view.live_toggle_btn.disabled)
+        self.assertFalse(view.music_skip_btn.disabled)
+
+        # Verify Components V2 payload contains Container, Section with track thumbnail, and all controls inside
+        payload = view.to_components()
+        self.assertEqual(len(payload), 1)
+        container_json = str(payload[0])
+        self.assertIn("Daft Punk - Harder", container_json)
+        self.assertIn("https://i.ytimg.com/vi/abc/hqdefault.jpg", container_json)
+        self.assertIn("Voice & Session", container_json)
+        self.assertIn("Music Player", container_json)
+        self.assertIn("Settings & Memory", container_json)
 
         admin = SimpleNamespace(guild_permissions=SimpleNamespace(manage_guild=True))
         guest = SimpleNamespace(guild_permissions=SimpleNamespace(manage_guild=False))
         self.assertTrue(has_manage_guild(admin))
         self.assertFalse(has_manage_guild(guest))
 
-    async def test_persistent_view_states_and_custom_ids(self) -> None:
-        bot = SimpleNamespace(settings=self.store, coordinator=self.coord)
+    async def test_disconnected_state_and_permission_gating(self) -> None:
+        bot = SimpleNamespace(settings=self.store, coordinator=self.coord, get_cog=lambda _: None, user=None)
         guild_disconnected = SimpleNamespace(id=10, voice_client=None)
         view = VexPanelView(bot, guild=guild_disconnected)
 
-        # Every interactive item must have a deterministic custom_id for persistence
-        self.assertIsNone(view.timeout)
-        self.assertTrue(all(getattr(item, "custom_id", None) for item in view.children))
+        self.assertTrue(view.is_persistent())
         self.assertEqual(view.join_leave_btn.label, "Join")
         self.assertTrue(view.live_toggle_btn.disabled)
         self.assertTrue(view.music_skip_btn.disabled)
-
-        # Connected in Live mode
-        vc = SimpleNamespace(is_connected=lambda: True, channel=SimpleNamespace(name="Genel"))
-        guild_live = SimpleNamespace(id=10, voice_client=vc)
-        self.coord.set_session(10, SimpleNamespace(mode="live", stop=AsyncMock()))
-        view.sync_for_guild(guild_live)
-        self.assertEqual(view.join_leave_btn.label, "Leave")
-        self.assertEqual(view.live_toggle_btn.label, "Live Session: On")
-        self.assertFalse(view.live_toggle_btn.disabled)
-        self.assertFalse(view.music_skip_btn.disabled)
-
-    async def test_panel_permission_gating_and_message_cleaner(self) -> None:
-        bot = SimpleNamespace(settings=self.store, coordinator=self.coord, get_cog=lambda _: None)
-        view = VexPanelView(bot)
 
         guest_interaction = SimpleNamespace(
             guild=SimpleNamespace(id=55),
@@ -111,11 +118,13 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
         # Single-message discipline: on_message deletes extra messages but keeps panel_message_id
         self.store.update(55, panel_channel_id=777, panel_message_id=888)
+        bot.user = SimpleNamespace(id=1)
         cog = PanelCog(bot, settings=self.store, coordinator=self.coord)
 
         panel_msg = SimpleNamespace(
             guild=SimpleNamespace(id=55),
             channel=SimpleNamespace(id=777),
+            author=SimpleNamespace(id=1),
             id=888,
             is_system=lambda: False,
             delete=AsyncMock(),
@@ -123,15 +132,35 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await cog.on_message(panel_msg)
         panel_msg.delete.assert_not_awaited()
 
+        # During /setup-panel, bot's newly posted panel message must NOT be self-deleted before ID save
+        cog._setting_up.add(55)
+        new_panel_msg = SimpleNamespace(
+            guild=SimpleNamespace(id=55),
+            channel=SimpleNamespace(id=777),
+            author=SimpleNamespace(id=1),
+            id=1234,
+            is_system=lambda: False,
+            delete=AsyncMock(),
+        )
+        await cog.on_message(new_panel_msg)
+        new_panel_msg.delete.assert_not_awaited()
+        cog._setting_up.discard(55)
+
         user_msg = SimpleNamespace(
             guild=SimpleNamespace(id=55),
             channel=SimpleNamespace(id=777),
+            author=SimpleNamespace(id=99),
             id=999,
             is_system=lambda: False,
             delete=AsyncMock(),
         )
         await cog.on_message(user_msg)
         user_msg.delete.assert_awaited_once()
+
+    async def test_memory_editor_modal_prefills_all_facts(self) -> None:
+        bot = SimpleNamespace(settings=self.store, coordinator=self.coord)
+        modal = MemoryEditorModal(bot, 55, ["Call the user Bombo", "Likes synthwave"])
+        self.assertEqual(modal.facts_input.default, "Call the user Bombo\nLikes synthwave")
 
 
 if __name__ == "__main__":

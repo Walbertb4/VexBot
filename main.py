@@ -72,10 +72,12 @@ class SpecBot(commands.Bot):
                 color=discord.Color.blurple(),
             )
             embed.add_field(
-                name="Control Panel",
+                name="Control Panel & Logs",
                 value=(
                     "`/setup-panel` — Designate this channel as VE.X.'s dedicated single-message "
-                    "control room (requires `Manage Server`)."
+                    "control room (requires `Manage Server`).\n"
+                    "`/setup-log` — Designate this channel as VE.X.'s public activity & chat log channel "
+                    "(requires `Manage Server`)."
                 ),
                 inline=False,
             )

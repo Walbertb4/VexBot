@@ -532,6 +532,9 @@ async def execute_vex_tool(
         result = f"Tool error: {exc}"
 
     logger.info("VE.X. tool %s(%s) -> %s", name, args, result)
+    coordinator = getattr(bot, "coordinator", None)
+    if coordinator is not None:
+        await coordinator.send_log(guild, f"**VE.X.** `{name}` → {result}")
     try:
         await session.send_tool_response(
             function_responses=[

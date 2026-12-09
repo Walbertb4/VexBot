@@ -221,6 +221,24 @@ class VoiceCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(vc.stopped)
         self.assertTrue(vc.disconnected)
 
+    async def test_send_log_respects_log_channel_and_skips_panel_channel(self) -> None:
+        log_ch = SimpleNamespace(send=AsyncMock())
+        guild = SimpleNamespace(id=20, get_channel=lambda cid: log_ch if cid == 500 else None)
+
+        # Unconfigured -> False
+        self.assertFalse(await self.coord.send_log(guild, "hello"))
+        log_ch.send.assert_not_awaited()
+
+        # Same as panel_channel_id -> refused
+        self.store.update(20, panel_channel_id=500, log_channel_id=500)
+        self.assertFalse(await self.coord.send_log(guild, "hello"))
+        log_ch.send.assert_not_awaited()
+
+        # Distinct log_channel_id -> sent
+        self.store.update(20, panel_channel_id=400, log_channel_id=500)
+        self.assertTrue(await self.coord.send_log(guild, "Now playing: Test"))
+        log_ch.send.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()

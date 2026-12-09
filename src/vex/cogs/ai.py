@@ -240,6 +240,8 @@ class AICog(commands.Cog):
         )
         embed.set_footer(text=f"Model: {LIVE_MODEL} • Voice: {chosen_voice}")
         await interaction.followup.send(embed=embed, ephemeral=ephemeral)
+        if guild_settings.log_channel_id and interaction.channel_id != guild_settings.log_channel_id:
+            await self.coordinator.send_log(interaction.guild, embed=embed)
 
 
 async def setup(bot: commands.Bot) -> None:

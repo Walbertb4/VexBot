@@ -6,7 +6,7 @@ from discord.ext import commands
 
 from vex.cogs.music import QueueView, build_queue_embed
 from vex.live_sessions import LANGUAGE_LABELS
-from vex.memory import add_fact, clear_facts, load_facts, remove_fact
+from vex.memory import load_facts, replace_facts
 from vex.settings import GuildSettings, VALID_LANGUAGES, VALID_VOICES
 
 logger = logging.getLogger("specbot.panel")
@@ -48,54 +48,6 @@ def parse_volumes_sensitivity(
             return None, f"{label} must be between {lo} and {hi}."
         parsed[key] = value
     return parsed, ""
-
-
-def build_panel_embed(
-    guild: discord.Guild,
-    settings: GuildSettings,
-    mode: str,
-    *,
-    current_track_title: Optional[str] = None,
-    queue_length: int = 0,
-    loop_label: str = "Off",
-    is_paused: bool = False,
-    memory_count: int = 0,
-) -> discord.Embed:
-    vc = getattr(guild, "voice_client", None)
-    connected = bool(vc and vc.is_connected())
-    channel_name = vc.channel.name if connected and vc and vc.channel else "Disconnected"
-    mode_label, color = MODE_META.get(mode, (mode, discord.Color.blurple()))
-    lang_label = LANGUAGE_LABELS.get(settings.language, settings.language)
-
-    if current_track_title:
-        status = " (Paused)" if is_paused else ""
-        now_playing = f"{current_track_title}{status}"
-    else:
-        now_playing = "Nothing playing"
-
-    embed = discord.Embed(title="VE.X. Control Panel", color=color)
-    embed.add_field(name="Voice Channel", value=channel_name, inline=True)
-    embed.add_field(name="Mode", value=mode_label, inline=True)
-    embed.add_field(name="Memory", value=f"{memory_count} fact(s)", inline=True)
-
-    embed.add_field(name="Now Playing", value=now_playing[:256], inline=False)
-    embed.add_field(name="Queue", value=f"{queue_length} track(s)", inline=True)
-    embed.add_field(name="Loop", value=loop_label, inline=True)
-    embed.add_field(
-        name="Voice / Language",
-        value=f"{settings.voice} • {lang_label} • Sens {settings.sensitivity}%",
-        inline=True,
-    )
-    embed.add_field(
-        name="Volumes",
-        value=(
-            f"Music `{settings.music_volume}%` • AI `{settings.ai_volume}%` • "
-            f"Chime `{settings.chime_volume}%` • TTS `{settings.tts_volume}%`"
-        ),
-        inline=False,
-    )
-    embed.set_footer(text='Say "Vex" in wake-word standby, or use the controls below.')
-    return embed
 
 
 class VolumesSensitivityModal(discord.ui.Modal, title="Volumes & Wake Sensitivity"):
@@ -151,7 +103,6 @@ class VolumesSensitivityModal(discord.ui.Modal, title="Volumes & Wake Sensitivit
         updated = self.bot.settings.update(self.guild_id, **values)
         if interaction.guild:
             self.bot.coordinator.apply_live_volumes(interaction.guild)
-            # Restart wake session only if wake sensitivity actually changed.
             if updated.sensitivity != old_sens:
                 live_cog = self.bot.get_cog("LiveCog")
                 vc = interaction.guild.voice_client
@@ -167,18 +118,20 @@ class VolumesSensitivityModal(discord.ui.Modal, title="Volumes & Wake Sensitivit
         )
 
 
-class AddMemoryModal(discord.ui.Modal, title="Add VE.X. Memory"):
-    fact_input = discord.ui.TextInput(
-        label="Fact or preference to remember",
-        placeholder="e.g. Call the user Bombo",
-        style=discord.TextStyle.short,
-        max_length=200,
+class MemoryEditorModal(discord.ui.Modal, title="Edit VE.X. Memory"):
+    facts_input = discord.ui.TextInput(
+        label="Saved facts (one per line; empty to clear)",
+        placeholder="Call the user Bombo\nLikes rock music",
+        style=discord.TextStyle.paragraph,
+        required=False,
+        max_length=4000,
     )
 
-    def __init__(self, bot: commands.Bot, guild_id: int) -> None:
+    def __init__(self, bot: commands.Bot, guild_id: int, current_facts: list[str]) -> None:
         super().__init__()
         self.bot = bot
         self.guild_id = guild_id
+        self.facts_input.default = "\n".join(current_facts)[:4000]
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if not has_manage_guild(interaction.user):
@@ -187,118 +140,226 @@ class AddMemoryModal(discord.ui.Modal, title="Add VE.X. Memory"):
                 ephemeral=True,
             )
             return
-        msg = add_fact(self.fact_input.value)
+        saved = replace_facts(self.facts_input.value.splitlines())
         self.bot.coordinator.notify_state_change(self.guild_id)
-        await interaction.response.send_message(msg, ephemeral=True)
+        await interaction.response.send_message(
+            f"Saved **{len(saved)}** memory item(s).", ephemeral=True
+        )
 
 
-class RemoveMemoryModal(discord.ui.Modal, title="Remove VE.X. Memory"):
-    keyword_input = discord.ui.TextInput(
-        label="Keyword to forget",
-        placeholder="e.g. Bombo",
-        max_length=100,
-    )
+class _PanelButton(discord.ui.Button):
+    def __init__(self, handler, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._handler = handler
 
-    def __init__(self, bot: commands.Bot, guild_id: int) -> None:
-        super().__init__()
-        self.bot = bot
-        self.guild_id = guild_id
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not has_manage_guild(interaction.user):
-            await interaction.response.send_message(
-                "You need `Manage Server` permission to edit VE.X. memory.",
-                ephemeral=True,
-            )
-            return
-        msg = remove_fact(self.keyword_input.value)
-        self.bot.coordinator.notify_state_change(self.guild_id)
-        await interaction.response.send_message(msg, ephemeral=True)
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await self._handler(interaction)
 
 
-class MemoryManagerView(discord.ui.View):
-    def __init__(self, bot: commands.Bot, guild_id: int) -> None:
-        super().__init__(timeout=180)
-        self.bot = bot
-        self.guild_id = guild_id
+class _PanelSelect(discord.ui.Select):
+    def __init__(self, handler, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._handler = handler
 
-    @discord.ui.button(label="Add Fact", style=discord.ButtonStyle.primary)
-    async def add_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        if not has_manage_guild(interaction.user):
-            await interaction.response.send_message(
-                "You need `Manage Server` permission.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(AddMemoryModal(self.bot, self.guild_id))
-
-    @discord.ui.button(label="Remove Fact", style=discord.ButtonStyle.secondary)
-    async def remove_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        if not has_manage_guild(interaction.user):
-            await interaction.response.send_message(
-                "You need `Manage Server` permission.", ephemeral=True
-            )
-            return
-        await interaction.response.send_modal(RemoveMemoryModal(self.bot, self.guild_id))
-
-    @discord.ui.button(label="Clear All", style=discord.ButtonStyle.danger)
-    async def clear_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        if not has_manage_guild(interaction.user):
-            await interaction.response.send_message(
-                "You need `Manage Server` permission.", ephemeral=True
-            )
-            return
-        count = clear_facts()
-        self.bot.coordinator.notify_state_change(self.guild_id)
-        await interaction.response.send_message(f"Cleared **{count}** saved fact(s).", ephemeral=True)
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await self._handler(interaction, self)
 
 
-class VexPanelView(discord.ui.View):
-    """Persistent 5-row VE.X. control panel registered via bot.add_view()."""
+class VexPanelView(discord.ui.LayoutView):
+    """Persistent full-width Components V2 control panel with integrated grouped controls."""
 
     def __init__(self, bot: commands.Bot, guild: Optional[discord.Guild] = None) -> None:
         super().__init__(timeout=None)
         self.bot = bot
-        if guild is not None:
-            self.sync_for_guild(guild)
 
-    def sync_for_guild(self, guild: discord.Guild) -> None:
-        vc = getattr(guild, "voice_client", None)
+        # Compute live guild snapshot (or safe defaults for startup persistent registration)
+        cfg = bot.settings.get(guild.id) if guild is not None else GuildSettings()
+        vc = getattr(guild, "voice_client", None) if guild is not None else None
         connected = bool(vc and vc.is_connected())
-        mode = self.bot.coordinator.get_mode(guild)
-        cfg = self.bot.settings.get(guild.id)
+        is_paused = bool(vc and vc.is_paused())
+        mode = bot.coordinator.get_mode(guild) if guild is not None else "disconnected"
+        mode_label, accent = MODE_META.get(mode, (mode, discord.Color.blurple()))
+        channel_name = vc.channel.name if connected and vc and vc.channel else "Disconnected"
+        lang_label = LANGUAGE_LABELS.get(cfg.language, cfg.language)
 
-        if connected:
-            self.join_leave_btn.label = "Leave"
-            self.join_leave_btn.style = discord.ButtonStyle.danger
+        track = None
+        queue_len = 0
+        loop_label = "Off"
+        if guild is not None:
+            music_cog = bot.get_cog("MusicCog") if hasattr(bot, "get_cog") else None
+            if music_cog is not None:
+                player = music_cog.get_player(guild.id)
+                track = player.current
+                queue_len = len(player.queue)
+                loop_label = player.loop_mode.label
+
+        memory_count = len(load_facts()) if guild is not None else 0
+
+        if track is not None:
+            status = " `(Paused)`" if is_paused else ""
+            title_link = (
+                f"[{track.title[:80]}]({track.webpage_url})"
+                if getattr(track, "webpage_url", None)
+                else track.title[:80]
+            )
+            now_playing_line = f"**Now Playing:** {title_link} `{track.duration_text}`{status}"
         else:
-            self.join_leave_btn.label = "Join"
-            self.join_leave_btn.style = discord.ButtonStyle.success
+            now_playing_line = "**Now Playing:** Nothing playing"
 
-        if mode == "live":
-            self.live_toggle_btn.label = "Live Session: On"
-            self.live_toggle_btn.style = discord.ButtonStyle.success
+        header_text = (
+            f"## VE.X. Control Panel\n"
+            f"**Voice:** `{channel_name}`  •  **Mode:** `{mode_label}`  •  **Memory:** `{memory_count} fact(s)`"
+        )
+        music_status_text = (
+            f"{now_playing_line}\n"
+            f"**Queue:** `{queue_len} track(s)`  •  **Loop:** `{loop_label}`  •  **Music Vol:** `{cfg.music_volume}%`"
+        )
+
+        # Pick track cover thumbnail when playing, or bot avatar when idle
+        thumb_url: Optional[str] = getattr(track, "thumbnail", None) if track else None
+        if not thumb_url:
+            bot_user = getattr(bot, "user", None)
+            avatar = getattr(bot_user, "display_avatar", None)
+            if avatar is not None:
+                thumb_url = str(avatar.url)
+
+        # Row 0: Session Controls
+        self.join_leave_btn = _PanelButton(
+            self._on_join_leave,
+            label="Leave" if connected else "Join",
+            style=discord.ButtonStyle.danger if connected else discord.ButtonStyle.success,
+            custom_id="vex:panel:join_leave",
+        )
+        self.live_toggle_btn = _PanelButton(
+            self._on_live_toggle,
+            label="Live Session: On" if mode == "live" else "Live Session: Off",
+            style=discord.ButtonStyle.success if mode == "live" else discord.ButtonStyle.secondary,
+            disabled=not connected,
+            custom_id="vex:panel:live_toggle",
+        )
+        self.listen_toggle_btn = _PanelButton(
+            self._on_listen_toggle,
+            label="Pause Listening" if mode in ("wake", "live") else "Resume Wake-Word",
+            style=discord.ButtonStyle.secondary if mode in ("wake", "live") else discord.ButtonStyle.primary,
+            disabled=not connected,
+            custom_id="vex:panel:listen_toggle",
+        )
+
+        # Row 1: Music Controls
+        self.music_pause_btn = _PanelButton(
+            self._on_music_pause,
+            label="Resume" if is_paused else "Pause / Resume",
+            style=discord.ButtonStyle.primary,
+            disabled=not connected,
+            custom_id="vex:panel:music_pause",
+        )
+        self.music_skip_btn = _PanelButton(
+            self._on_music_skip,
+            label="Skip",
+            style=discord.ButtonStyle.secondary,
+            disabled=not connected,
+            custom_id="vex:panel:music_skip",
+        )
+        self.music_skip_all_btn = _PanelButton(
+            self._on_music_skip_all,
+            label="Skip All",
+            style=discord.ButtonStyle.secondary,
+            disabled=not connected,
+            custom_id="vex:panel:music_skip_all",
+        )
+        self.music_stop_btn = _PanelButton(
+            self._on_music_stop,
+            label="Stop Music",
+            style=discord.ButtonStyle.danger,
+            disabled=not connected,
+            custom_id="vex:panel:music_stop",
+        )
+        self.music_queue_btn = _PanelButton(
+            self._on_music_queue,
+            label="Queue",
+            style=discord.ButtonStyle.secondary,
+            custom_id="vex:panel:music_queue",
+        )
+
+        # Row 2 & 3: Voice & Language Selects (manage_guild)
+        self.voice_select = _PanelSelect(
+            self._on_voice_select,
+            placeholder="Select VE.X. Voice",
+            options=[
+                discord.SelectOption(label=v, value=v, default=(v == cfg.voice))
+                for v in VALID_VOICES
+            ],
+            custom_id="vex:panel:voice_select",
+        )
+        self.language_select = _PanelSelect(
+            self._on_language_select,
+            placeholder="Select Response Language",
+            options=[
+                discord.SelectOption(
+                    label=LANGUAGE_LABELS[code], value=code, default=(code == cfg.language)
+                )
+                for code in VALID_LANGUAGES
+            ],
+            custom_id="vex:panel:lang_select",
+        )
+
+        # Row 4: Config & Memory (manage_guild)
+        self.volumes_btn = _PanelButton(
+            self._on_volumes,
+            label="Volumes & Sensitivity",
+            style=discord.ButtonStyle.secondary,
+            custom_id="vex:panel:volumes_btn",
+        )
+        self.memory_btn = _PanelButton(
+            self._on_memory,
+            label="Memory",
+            style=discord.ButtonStyle.secondary,
+            custom_id="vex:panel:memory_btn",
+        )
+
+        # Assemble single full-width Container with integrated grouped controls
+        top_items: list[Any] = []
+        if thumb_url:
+            top_items.append(
+                discord.ui.Section(
+                    discord.ui.TextDisplay(header_text),
+                    discord.ui.TextDisplay(music_status_text),
+                    accessory=discord.ui.Thumbnail(media=thumb_url),
+                )
+            )
         else:
-            self.live_toggle_btn.label = "Live Session: Off"
-            self.live_toggle_btn.style = discord.ButtonStyle.secondary
+            top_items.append(discord.ui.TextDisplay(header_text))
+            top_items.append(discord.ui.TextDisplay(music_status_text))
 
-        if mode in ("wake", "live"):
-            self.listen_toggle_btn.label = "Pause Listening"
-            self.listen_toggle_btn.style = discord.ButtonStyle.secondary
-        else:
-            self.listen_toggle_btn.label = "Resume Wake-Word"
-            self.listen_toggle_btn.style = discord.ButtonStyle.primary
+        settings_summary = (
+            f"### Settings & Memory\n"
+            f"Voice `{cfg.voice}`  •  Lang `{lang_label}`  •  Sens `{cfg.sensitivity}%`\n"
+            f"Music `{cfg.music_volume}%`  •  AI `{cfg.ai_volume}%`  •  "
+            f"Chime `{cfg.chime_volume}%`  •  TTS `{cfg.tts_volume}%`"
+        )
 
-        self.live_toggle_btn.disabled = not connected
-        self.listen_toggle_btn.disabled = not connected
-        self.music_pause_btn.disabled = not connected
-        self.music_skip_btn.disabled = not connected
-        self.music_skip_all_btn.disabled = not connected
-        self.music_stop_btn.disabled = not connected
-
-        for opt in self.voice_select.options:
-            opt.default = opt.value == cfg.voice
-        for opt in self.language_select.options:
-            opt.default = opt.value == cfg.language
+        self.container = discord.ui.Container(
+            *top_items,
+            discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
+            discord.ui.TextDisplay("### Voice & Session"),
+            discord.ui.ActionRow(self.join_leave_btn, self.live_toggle_btn, self.listen_toggle_btn),
+            discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
+            discord.ui.TextDisplay("### Music Player"),
+            discord.ui.ActionRow(
+                self.music_pause_btn,
+                self.music_skip_btn,
+                self.music_skip_all_btn,
+                self.music_stop_btn,
+                self.music_queue_btn,
+            ),
+            discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
+            discord.ui.TextDisplay(settings_summary),
+            discord.ui.ActionRow(self.voice_select),
+            discord.ui.ActionRow(self.language_select),
+            discord.ui.ActionRow(self.volumes_btn, self.memory_btn),
+            accent_color=accent,
+        )
+        self.add_item(self.container)
 
     async def _require_voice(
         self, interaction: discord.Interaction, *, require_connected: bool = True
@@ -326,13 +387,7 @@ class VexPanelView(discord.ui.View):
             return None
         return interaction.user.voice.channel
 
-    # Row 0: Session Controls
-    @discord.ui.button(
-        label="Join", style=discord.ButtonStyle.success, custom_id="vex:panel:join_leave", row=0
-    )
-    async def join_leave_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_join_leave(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild
         if not guild:
             return
@@ -359,15 +414,7 @@ class VexPanelView(discord.ui.View):
             await live_cog.start_wake_session(guild, new_vc, interaction.channel_id)
         await interaction.followup.send(f"Joined **{ch.name}**.", ephemeral=True)
 
-    @discord.ui.button(
-        label="Live Session: Off",
-        style=discord.ButtonStyle.secondary,
-        custom_id="vex:panel:live_toggle",
-        row=0,
-    )
-    async def live_toggle_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_live_toggle(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)
         if not ch or not interaction.guild:
             return
@@ -385,15 +432,7 @@ class VexPanelView(discord.ui.View):
             await live_cog.start_live_session(interaction.guild, vc, interaction.channel_id)
             await interaction.followup.send("Started Continuous Live session.", ephemeral=True)
 
-    @discord.ui.button(
-        label="Pause Listening",
-        style=discord.ButtonStyle.secondary,
-        custom_id="vex:panel:listen_toggle",
-        row=0,
-    )
-    async def listen_toggle_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_listen_toggle(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)
         if not ch or not interaction.guild:
             return
@@ -408,16 +447,7 @@ class VexPanelView(discord.ui.View):
             await live_cog.start_wake_session(interaction.guild, vc, interaction.channel_id)
             await interaction.followup.send("Resumed Wake-Word listening.", ephemeral=True)
 
-    # Row 1: Music Controls
-    @discord.ui.button(
-        label="Pause / Resume",
-        style=discord.ButtonStyle.primary,
-        custom_id="vex:panel:music_pause",
-        row=1,
-    )
-    async def music_pause_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_music_pause(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)
         if not ch or not interaction.guild:
             return
@@ -433,15 +463,7 @@ class VexPanelView(discord.ui.View):
         else:
             await interaction.response.send_message("Nothing is currently playing.", ephemeral=True)
 
-    @discord.ui.button(
-        label="Skip",
-        style=discord.ButtonStyle.secondary,
-        custom_id="vex:panel:music_skip",
-        row=1,
-    )
-    async def music_skip_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_music_skip(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)
         if not ch or not interaction.guild:
             return
@@ -452,15 +474,7 @@ class VexPanelView(discord.ui.View):
         msg = music_cog.voice_skip(interaction.guild, count=1, skip_all=False)
         await interaction.response.send_message(msg, ephemeral=True)
 
-    @discord.ui.button(
-        label="Skip All",
-        style=discord.ButtonStyle.secondary,
-        custom_id="vex:panel:music_skip_all",
-        row=1,
-    )
-    async def music_skip_all_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_music_skip_all(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)
         if not ch or not interaction.guild:
             return
@@ -471,15 +485,7 @@ class VexPanelView(discord.ui.View):
         msg = music_cog.voice_skip(interaction.guild, skip_all=True)
         await interaction.response.send_message(msg, ephemeral=True)
 
-    @discord.ui.button(
-        label="Stop Music",
-        style=discord.ButtonStyle.danger,
-        custom_id="vex:panel:music_stop",
-        row=1,
-    )
-    async def music_stop_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_music_stop(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)
         if not ch or not interaction.guild:
             return
@@ -490,15 +496,7 @@ class VexPanelView(discord.ui.View):
         msg = music_cog.voice_stop(interaction.guild)
         await interaction.response.send_message(msg, ephemeral=True)
 
-    @discord.ui.button(
-        label="Queue",
-        style=discord.ButtonStyle.secondary,
-        custom_id="vex:panel:music_queue",
-        row=1,
-    )
-    async def music_queue_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_music_queue(self, interaction: discord.Interaction) -> None:
         if not interaction.guild:
             return
         music_cog = self.bot.get_cog("MusicCog")
@@ -509,14 +507,7 @@ class VexPanelView(discord.ui.View):
         embed, _ = build_queue_embed(player, 1)
         await interaction.response.send_message(embed=embed, view=QueueView(player), ephemeral=True)
 
-    # Row 2: Voice Select (manage_guild only)
-    @discord.ui.select(
-        placeholder="Select VE.X. Voice",
-        options=[discord.SelectOption(label=v, value=v) for v in VALID_VOICES],
-        custom_id="vex:panel:voice_select",
-        row=2,
-    )
-    async def voice_select(
+    async def _on_voice_select(
         self, interaction: discord.Interaction, select: discord.ui.Select
     ) -> None:
         if not interaction.guild:
@@ -537,17 +528,7 @@ class VexPanelView(discord.ui.View):
         self.bot.coordinator.notify_state_change(interaction.guild.id)
         await interaction.followup.send(f"Voice set to **{chosen}**.", ephemeral=True)
 
-    # Row 3: Language Select (manage_guild only)
-    @discord.ui.select(
-        placeholder="Select Response Language",
-        options=[
-            discord.SelectOption(label=LANGUAGE_LABELS[code], value=code)
-            for code in VALID_LANGUAGES
-        ],
-        custom_id="vex:panel:lang_select",
-        row=3,
-    )
-    async def language_select(
+    async def _on_language_select(
         self, interaction: discord.Interaction, select: discord.ui.Select
     ) -> None:
         if not interaction.guild:
@@ -570,16 +551,7 @@ class VexPanelView(discord.ui.View):
             f"Language set to **{LANGUAGE_LABELS.get(chosen, chosen)}**.", ephemeral=True
         )
 
-    # Row 4: Config & Memory (manage_guild only)
-    @discord.ui.button(
-        label="Volumes & Sensitivity",
-        style=discord.ButtonStyle.secondary,
-        custom_id="vex:panel:volumes_btn",
-        row=4,
-    )
-    async def volumes_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_volumes(self, interaction: discord.Interaction) -> None:
         if not interaction.guild:
             return
         if not has_manage_guild(interaction.user):
@@ -593,15 +565,7 @@ class VexPanelView(discord.ui.View):
             VolumesSensitivityModal(self.bot, interaction.guild.id, current)
         )
 
-    @discord.ui.button(
-        label="Memory",
-        style=discord.ButtonStyle.secondary,
-        custom_id="vex:panel:memory_btn",
-        row=4,
-    )
-    async def memory_btn(
-        self, interaction: discord.Interaction, _: discord.ui.Button
-    ) -> None:
+    async def _on_memory(self, interaction: discord.Interaction) -> None:
         if not interaction.guild:
             return
         if not has_manage_guild(interaction.user):
@@ -610,13 +574,6 @@ class VexPanelView(discord.ui.View):
                 ephemeral=True,
             )
             return
-        facts = load_facts()
-        body = "\n".join(f"- {f}" for f in facts) if facts else "*No saved facts yet.*"
-        embed = discord.Embed(
-            title=f"VE.X. Memory ({len(facts)})",
-            description=body[:3900],
-            color=discord.Color.blurple(),
-        )
-        await interaction.response.send_message(
-            embed=embed, view=MemoryManagerView(self.bot, interaction.guild.id), ephemeral=True
+        await interaction.response.send_modal(
+            MemoryEditorModal(self.bot, interaction.guild.id, load_facts())
         )

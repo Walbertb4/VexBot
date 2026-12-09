@@ -454,6 +454,8 @@ class MusicCog(commands.Cog):
         await self._play_next(guild, skipped=skipped)
 
     async def _send_channel_notice(self, guild: discord.Guild, content: str) -> None:
+        if await self.coordinator.send_log(guild, content):
+            return
         player = self.get_player(guild.id)
         if not player.text_channel_id or self._is_panel_channel(guild.id, player.text_channel_id):
             return
@@ -471,8 +473,13 @@ class MusicCog(commands.Cog):
         ephemeral: bool = False,
     ) -> None:
         embed = build_now_playing_embed(player, show_queue_preview=show_queue_preview)
+        cfg = self.settings.get(guild.id)
         if interaction:
             await interaction.followup.send(content=notice, embed=embed, ephemeral=ephemeral)
+            if cfg.log_channel_id and interaction.channel_id != cfg.log_channel_id:
+                await self.coordinator.send_log(guild, notice, embed=embed)
+            return
+        if await self.coordinator.send_log(guild, notice, embed=embed):
             return
         if not player.text_channel_id or self._is_panel_channel(guild.id, player.text_channel_id):
             return
@@ -651,16 +658,18 @@ class MusicCog(commands.Cog):
             )
             return
 
+        cfg = self.settings.get(interaction.guild.id)
         if added == 1:
             track = tracks[0]
-            await interaction.followup.send(
-                f"Added to queue: **[{track.title}](<{track.webpage_url}>)** `{track.duration_text}`",
-                suppress_embeds=True,
-                ephemeral=ephemeral,
-            )
+            msg = f"Added to queue: **[{track.title}](<{track.webpage_url}>)** `{track.duration_text}`"
+            await interaction.followup.send(msg, suppress_embeds=True, ephemeral=ephemeral)
+            if cfg.log_channel_id and interaction.channel_id != cfg.log_channel_id:
+                await self.coordinator.send_log(interaction.guild, msg)
         else:
             embed = build_playlist_added_embed(tracks)
             await interaction.followup.send(embed=embed, view=QueueView(player), ephemeral=ephemeral)
+            if cfg.log_channel_id and interaction.channel_id != cfg.log_channel_id:
+                await self.coordinator.send_log(interaction.guild, embed=embed)
         if len(player.queue) == added:
             asyncio.create_task(self._prefetch_next(player))
 

@@ -40,6 +40,7 @@ class GuildSettings:
     tts_volume: int = 100
     panel_channel_id: Optional[int] = None
     panel_message_id: Optional[int] = None
+    log_channel_id: Optional[int] = None
 
     def __post_init__(self) -> None:
         if self.voice not in VALID_VOICES:
@@ -53,6 +54,7 @@ class GuildSettings:
         self.tts_volume = _clamp_int(self.tts_volume, 0, 1000, 100)
         self.panel_channel_id = _optional_int(self.panel_channel_id)
         self.panel_message_id = _optional_int(self.panel_message_id)
+        self.log_channel_id = _optional_int(self.log_channel_id)
 
     @classmethod
     def from_dict(cls, raw: Any) -> "GuildSettings":

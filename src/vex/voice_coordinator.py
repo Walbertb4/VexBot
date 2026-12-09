@@ -214,6 +214,33 @@ class VoiceCoordinator:
             stop_playback(vc)
             self.notify_state_change(guild.id)
 
+    async def send_log(
+        self,
+        guild: discord.Guild,
+        content: Optional[str] = None,
+        *,
+        embed: Optional[discord.Embed] = None,
+    ) -> bool:
+        """Post a public activity log message/embed to the guild's configured log channel."""
+        if not content and embed is None:
+            return False
+        cfg = self.settings.get(guild.id)
+        if not cfg.log_channel_id or cfg.log_channel_id == cfg.panel_channel_id:
+            return False
+        channel = guild.get_channel(cfg.log_channel_id)
+        if channel is None or not hasattr(channel, "send"):
+            return False
+        try:
+            await channel.send(
+                content=content,
+                embed=embed,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return True
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            logger.debug("Skipping log send in guild %s: %s", guild.id, exc)
+            return False
+
     @asynccontextmanager
     async def ai_speech_turn(self, guild_id: int, *, source: str = "ai") -> AsyncIterator[None]:
         """Acquire the per-guild FIFO AI speech queue; mutes LiveSession cleanly around /askvoice."""

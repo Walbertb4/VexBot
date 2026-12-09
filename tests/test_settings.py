@@ -12,6 +12,7 @@ from vex.memory import (
     format_memory_prompt,
     load_facts,
     remove_fact,
+    replace_facts,
 )
 from vex.settings import GuildSettings, SettingsStore
 
@@ -107,6 +108,12 @@ class TestMemory(unittest.TestCase):
                 add_fact(f"Fact {i}", path)
             self.assertEqual(len(load_facts(path)), MAX_FACTS)
             self.assertEqual(clear_facts(path), MAX_FACTS)
+            self.assertEqual(load_facts(path), [])
+
+            replaced = replace_facts(["Line 1", "  ", "line 1", "Line 2"], path)
+            self.assertEqual(replaced, ["Line 1", "Line 2"])
+            self.assertEqual(load_facts(path), ["Line 1", "Line 2"])
+            self.assertEqual(replace_facts(["   "], path), [])
             self.assertEqual(load_facts(path), [])
 
 
