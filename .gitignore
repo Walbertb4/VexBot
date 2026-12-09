@@ -1,0 +1,12 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+models/
+memory.json
+settings.json
+*.log
+*.tar.gz
+batu/
+bot/

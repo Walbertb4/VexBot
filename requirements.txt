@@ -1,0 +1,9 @@
+discord.py==2.7.1
+davey==0.1.7
+discord-ext-voice-recv==0.5.2a179
+google-genai==3.7.0
+sherpa-onnx==1.13.8
+edge-tts==7.4.2
+yt-dlp[default]==2026.12.6
+python-dotenv==1.2.4
+audioop-lts==0.2.2; python_version >= "3.13"
