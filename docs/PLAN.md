@@ -19,7 +19,7 @@
   - Port `wake_word.py` -> `src/vex/wake_word.py` (shared `sherpa-onnx` engine + per-speaker `VexWakeStream`).
   - Verify with `tests/test_audio.py` (mixing, ducking, per-overlay volume scaling, `stop_playback`).
 
-- [ ] **Step 3 — Voice Coordinator & AI FIFO Queue (`src/vex/voice_coordinator.py`)**
+- [x] **Step 3 — Voice Coordinator & AI FIFO Queue (`src/vex/voice_coordinator.py`)**
   - Build per-guild `VoiceCoordinator`: single `VoiceRecvClient` owner, strict **FIFO AI speech queue** (`WakeWord`, `LiveSession`, `/askvoice`), `/read` immediate overlay bypass, live volume updates, and panel-refresh callback hook.
   - Verify with `tests/test_coordinator.py` (FIFO ordering under concurrent requests, `LiveSession` mute/unmute around `/askvoice`, `/read` bypassing FIFO).
 
