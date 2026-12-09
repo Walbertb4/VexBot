@@ -32,7 +32,7 @@
   - Enforce permission matrix from `docs/ARCHITECTURE.md`.
   - Verify with `tests/test_tools.py` (fuzzy Turkish matching, read tools, permission denials, mute/move/disconnect).
 
-- [ ] **Step 5 — Live & Wake-Word Sessions (`src/vex/live_sessions.py`)**
+- [x] **Step 5 — Live & Wake-Word Sessions (`src/vex/live_sessions.py`)**
   - Port `DaveGeminiSink`, `WakeWordSession`, and `LiveSession` into `src/vex/live_sessions.py`, wired cleanly into `VoiceCoordinator` (FIFO queue + independent `ai_volume` / `chime_volume` + `tools.py`).
   - Verify with `tests/test_live.py` (wake-word positive/negative, session lifecycle, clean stop).
 
