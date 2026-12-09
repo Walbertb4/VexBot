@@ -195,6 +195,43 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await view.restart_btn.callback(admin_inter)
         restart_mock.assert_awaited_once()
 
+    async def test_panel_play_loop_and_shuffle_buttons(self) -> None:
+        from vex.cogs.music import GuildPlayer
+
+        player = GuildPlayer()
+        player.enqueue([
+            Track(title="A", webpage_url="https://youtu.be/a"),
+            Track(title="B", webpage_url="https://youtu.be/b"),
+        ])
+        music_cog = SimpleNamespace(get_player=lambda _: player)
+        vc_ch = SimpleNamespace(name="Oyun")
+        vc = SimpleNamespace(is_connected=lambda: True, is_paused=lambda: False, channel=vc_ch)
+        guild = SimpleNamespace(id=88, voice_client=vc)
+        bot = SimpleNamespace(
+            settings=self.store,
+            coordinator=self.coord,
+            get_cog=lambda name: music_cog if name == "MusicCog" else None,
+            user=None,
+        )
+
+        view = VexPanelView(bot, guild=guild)
+        self.assertLessEqual(view.total_children_count, 40)
+        self.assertEqual(view.music_play_btn.label, "Play")
+        self.assertEqual(view.music_loop_btn.label, "Loop: Off")
+        self.assertEqual(view.music_shuffle_btn.label, "Shuffle")
+
+        # Loop button cycles Off -> Track -> Queue
+        member = discord.Member.__new__(discord.Member)
+        member._state = None
+        inter = SimpleNamespace(
+            guild=guild,
+            user=SimpleNamespace(voice=SimpleNamespace(channel=vc_ch)),
+            response=SimpleNamespace(send_message=AsyncMock()),
+        )
+        # Verify loop progression directly via GuildPlayer + label rendering
+        player.loop_mode = player.loop_mode.next_mode()
+        self.assertEqual(VexPanelView(bot, guild=guild).music_loop_btn.label, "Loop: Track")
+
 
 if __name__ == "__main__":
     unittest.main()

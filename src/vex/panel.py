@@ -147,6 +147,26 @@ class MemoryEditorModal(discord.ui.Modal, title="Edit VE.X. Memory"):
         )
 
 
+class PlayTrackModal(discord.ui.Modal, title="Play Music or Playlist"):
+    query_input = discord.ui.TextInput(
+        label="Song name, YouTube link, or playlist URL",
+        placeholder="e.g. Daft Punk or https://youtu.be/...",
+        style=discord.TextStyle.short,
+        max_length=300,
+    )
+
+    def __init__(self, bot: commands.Bot) -> None:
+        super().__init__()
+        self.bot = bot
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        music_cog = self.bot.get_cog("MusicCog")
+        if music_cog is None:
+            await interaction.response.send_message("Music module is not loaded.", ephemeral=True)
+            return
+        await music_cog.play_query(interaction, self.query_input.value, ephemeral=True)
+
+
 class _PanelButton(discord.ui.Button):
     def __init__(self, handler, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -257,7 +277,13 @@ class VexPanelView(discord.ui.LayoutView):
             custom_id="vex:panel:restart",
         )
 
-        # Row 1: Music Controls
+        # Row 1A & 1B: Music Controls
+        self.music_play_btn = _PanelButton(
+            self._on_music_play,
+            label="Play",
+            style=discord.ButtonStyle.success,
+            custom_id="vex:panel:music_play",
+        )
         self.music_pause_btn = _PanelButton(
             self._on_music_pause,
             label="Resume" if is_paused else "Pause / Resume",
@@ -291,6 +317,20 @@ class VexPanelView(discord.ui.LayoutView):
             label="Queue",
             style=discord.ButtonStyle.secondary,
             custom_id="vex:panel:music_queue",
+        )
+        self.music_loop_btn = _PanelButton(
+            self._on_music_loop,
+            label=f"Loop: {loop_label}",
+            style=discord.ButtonStyle.primary if loop_label != "Off" else discord.ButtonStyle.secondary,
+            disabled=not connected,
+            custom_id="vex:panel:music_loop",
+        )
+        self.music_shuffle_btn = _PanelButton(
+            self._on_music_shuffle,
+            label="Shuffle",
+            style=discord.ButtonStyle.secondary,
+            disabled=not connected,
+            custom_id="vex:panel:music_shuffle",
         )
 
         # Row 2 & 3: Voice & Language Selects (manage_guild)
@@ -364,11 +404,16 @@ class VexPanelView(discord.ui.LayoutView):
             discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
             discord.ui.TextDisplay("### Music Player"),
             discord.ui.ActionRow(
+                self.music_play_btn,
                 self.music_pause_btn,
                 self.music_skip_btn,
                 self.music_skip_all_btn,
                 self.music_stop_btn,
+            ),
+            discord.ui.ActionRow(
                 self.music_queue_btn,
+                self.music_loop_btn,
+                self.music_shuffle_btn,
             ),
             discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
             discord.ui.TextDisplay(settings_summary),
@@ -497,6 +542,12 @@ class VexPanelView(discord.ui.LayoutView):
         if callable(restart):
             await restart()
 
+    async def _on_music_play(self, interaction: discord.Interaction) -> None:
+        ch = await self._require_voice(interaction, require_connected=False)
+        if not ch:
+            return
+        await interaction.response.send_modal(PlayTrackModal(self.bot))
+
     async def _on_music_pause(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)
         if not ch or not interaction.guild:
@@ -556,6 +607,39 @@ class VexPanelView(discord.ui.LayoutView):
         player = music_cog.get_player(interaction.guild.id)
         embed, _ = build_queue_embed(player, 1)
         await interaction.response.send_message(embed=embed, view=QueueView(player), ephemeral=True)
+
+    async def _on_music_loop(self, interaction: discord.Interaction) -> None:
+        ch = await self._require_voice(interaction, require_connected=True)
+        if not ch or not interaction.guild:
+            return
+        music_cog = self.bot.get_cog("MusicCog")
+        if not music_cog:
+            await interaction.response.send_message("Music module is not loaded.", ephemeral=True)
+            return
+        player = music_cog.get_player(interaction.guild.id)
+        player.loop_mode = player.loop_mode.next_mode()
+        self.bot.coordinator.notify_state_change(interaction.guild.id)
+        await interaction.response.send_message(
+            f"Loop mode set to **{player.loop_mode.label}**.", ephemeral=True
+        )
+
+    async def _on_music_shuffle(self, interaction: discord.Interaction) -> None:
+        ch = await self._require_voice(interaction, require_connected=True)
+        if not ch or not interaction.guild:
+            return
+        music_cog = self.bot.get_cog("MusicCog")
+        if not music_cog:
+            await interaction.response.send_message("Music module is not loaded.", ephemeral=True)
+            return
+        player = music_cog.get_player(interaction.guild.id)
+        if len(player.queue) < 2:
+            await interaction.response.send_message(
+                "Need at least 2 tracks in the queue to shuffle.", ephemeral=True
+            )
+            return
+        count = player.shuffle()
+        self.bot.coordinator.notify_state_change(interaction.guild.id)
+        await interaction.response.send_message(f"Shuffled **{count}** tracks.", ephemeral=True)
 
     async def _on_voice_select(
         self, interaction: discord.Interaction, select: discord.ui.Select

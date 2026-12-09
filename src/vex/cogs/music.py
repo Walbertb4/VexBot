@@ -599,16 +599,12 @@ class MusicCog(commands.Cog):
                 await self.coordinator.disconnect(member.guild)
                 logger.info("Auto-left empty voice channel in guild %s", member.guild.id)
 
-    @app_commands.command(name="play", description="Play a YouTube search query, video link, or playlist link.")
-    @app_commands.describe(
-        query="Search keywords, YouTube video URL, or playlist URL",
-        volume="Optional music volume percentage (0-1000, persisted)",
-    )
-    async def play(
+    async def play_query(
         self,
         interaction: discord.Interaction,
         query: str,
-        volume: Optional[app_commands.Range[int, 0, 1000]] = None,
+        volume: Optional[int] = None,
+        ephemeral: Optional[bool] = None,
     ) -> None:
         if not shutil.which("ffmpeg"):
             await interaction.response.send_message(
@@ -622,25 +618,36 @@ class MusicCog(commands.Cog):
             await interaction.response.send_message("Join a voice channel first.", ephemeral=True)
             return
 
-        ephemeral = self._is_panel_channel(interaction.guild.id, interaction.channel_id)
-        await interaction.response.defer(ephemeral=ephemeral)
+        cleaned = query.strip()
+        if not cleaned:
+            await interaction.response.send_message(
+                "Provide a song name or YouTube URL.", ephemeral=True
+            )
+            return
+
+        use_ephemeral = (
+            ephemeral
+            if ephemeral is not None
+            else self._is_panel_channel(interaction.guild.id, interaction.channel_id)
+        )
+        await interaction.response.defer(ephemeral=use_ephemeral)
 
         try:
             vc, tracks = await asyncio.gather(
                 self.coordinator.ensure_connected(interaction.user.voice.channel),
-                asyncio.to_thread(_extract_tracks_sync, query, interaction.user.display_name),
+                asyncio.to_thread(_extract_tracks_sync, cleaned, interaction.user.display_name),
             )
         except Exception as exc:
             logger.exception("Failed to connect or extract track")
-            await interaction.followup.send(f"Failed to load `{query}`: {exc}", ephemeral=ephemeral)
+            await interaction.followup.send(f"Failed to load `{cleaned}`: {exc}", ephemeral=use_ephemeral)
             return
 
         if not tracks:
-            await interaction.followup.send("No playable tracks found.", ephemeral=ephemeral)
+            await interaction.followup.send("No playable tracks found.", ephemeral=use_ephemeral)
             return
 
         player = self.get_player(interaction.guild.id)
-        if interaction.channel_id and not ephemeral:
+        if interaction.channel_id and not use_ephemeral:
             player.text_channel_id = interaction.channel_id
         if volume is not None:
             self.settings.update(interaction.guild.id, music_volume=volume)
@@ -656,7 +663,7 @@ class MusicCog(commands.Cog):
                 interaction=interaction,
                 notice=notice,
                 show_queue_preview=added > 1,
-                ephemeral=ephemeral,
+                ephemeral=use_ephemeral,
             )
             return
 
@@ -664,16 +671,29 @@ class MusicCog(commands.Cog):
         if added == 1:
             track = tracks[0]
             msg = f"Added to queue: **[{track.title}](<{track.webpage_url}>)** `{track.duration_text}`"
-            await interaction.followup.send(msg, suppress_embeds=True, ephemeral=ephemeral)
+            await interaction.followup.send(msg, suppress_embeds=True, ephemeral=use_ephemeral)
             if cfg.log_channel_id and interaction.channel_id != cfg.log_channel_id:
                 await self.coordinator.send_log(interaction.guild, msg)
         else:
             embed = build_playlist_added_embed(tracks)
-            await interaction.followup.send(embed=embed, view=QueueView(player), ephemeral=ephemeral)
+            await interaction.followup.send(embed=embed, view=QueueView(player), ephemeral=use_ephemeral)
             if cfg.log_channel_id and interaction.channel_id != cfg.log_channel_id:
                 await self.coordinator.send_log(interaction.guild, embed=embed)
         if len(player.queue) == added:
             asyncio.create_task(self._prefetch_next(player))
+
+    @app_commands.command(name="play", description="Play a YouTube search query, video link, or playlist link.")
+    @app_commands.describe(
+        query="Search keywords, YouTube video URL, or playlist URL",
+        volume="Optional music volume percentage (0-1000, persisted)",
+    )
+    async def play(
+        self,
+        interaction: discord.Interaction,
+        query: str,
+        volume: Optional[app_commands.Range[int, 0, 1000]] = None,
+    ) -> None:
+        await self.play_query(interaction, query, volume=volume)
 
     @app_commands.command(name="skip", description="Skip the current track, multiple tracks, or the entire queue.")
     @app_commands.describe(
