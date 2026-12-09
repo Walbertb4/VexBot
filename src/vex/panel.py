@@ -244,6 +244,18 @@ class VexPanelView(discord.ui.LayoutView):
             disabled=not connected,
             custom_id="vex:panel:listen_toggle",
         )
+        self.stay_247_btn = _PanelButton(
+            self._on_stay_247,
+            label="24/7 Stay: On" if cfg.stay_247 else "24/7 Stay: Off",
+            style=discord.ButtonStyle.success if cfg.stay_247 else discord.ButtonStyle.secondary,
+            custom_id="vex:panel:stay_247",
+        )
+        self.restart_btn = _PanelButton(
+            self._on_restart,
+            label="Restart",
+            style=discord.ButtonStyle.danger,
+            custom_id="vex:panel:restart",
+        )
 
         # Row 1: Music Controls
         self.music_pause_btn = _PanelButton(
@@ -342,7 +354,13 @@ class VexPanelView(discord.ui.LayoutView):
             *top_items,
             discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
             discord.ui.TextDisplay("### Voice & Session"),
-            discord.ui.ActionRow(self.join_leave_btn, self.live_toggle_btn, self.listen_toggle_btn),
+            discord.ui.ActionRow(
+                self.join_leave_btn,
+                self.live_toggle_btn,
+                self.listen_toggle_btn,
+                self.stay_247_btn,
+                self.restart_btn,
+            ),
             discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
             discord.ui.TextDisplay("### Music Player"),
             discord.ui.ActionRow(
@@ -446,6 +464,38 @@ class VexPanelView(discord.ui.LayoutView):
         if live_cog and vc:
             await live_cog.start_wake_session(interaction.guild, vc, interaction.channel_id)
             await interaction.followup.send("Resumed Wake-Word listening.", ephemeral=True)
+
+    async def _on_stay_247(self, interaction: discord.Interaction) -> None:
+        if not interaction.guild:
+            return
+        if not has_manage_guild(interaction.user):
+            await interaction.response.send_message(
+                "You need `Manage Server` permission to toggle 24/7 Stay.",
+                ephemeral=True,
+            )
+            return
+        current = self.bot.settings.get(interaction.guild.id).stay_247
+        updated = self.bot.settings.update(interaction.guild.id, stay_247=not current)
+        self.bot.coordinator.notify_state_change(interaction.guild.id)
+        status = "enabled (VE.X. will stay in empty voice channels)" if updated.stay_247 else "disabled"
+        await interaction.response.send_message(f"24/7 Stay **{status}**.", ephemeral=True)
+
+    async def _on_restart(self, interaction: discord.Interaction) -> None:
+        if not interaction.guild:
+            return
+        if not has_manage_guild(interaction.user):
+            await interaction.response.send_message(
+                "You need `Manage Server` permission to restart VE.X.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message("Restarting all VE.X. systems...", ephemeral=True)
+        await self.bot.coordinator.send_log(
+            interaction.guild, "**VE.X.** Restarting all systems..."
+        )
+        restart = getattr(self.bot, "request_restart", None)
+        if callable(restart):
+            await restart()
 
     async def _on_music_pause(self, interaction: discord.Interaction) -> None:
         ch = await self._require_voice(interaction, require_connected=True)

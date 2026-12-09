@@ -44,6 +44,20 @@ class SpecBot(commands.Bot):
         super().__init__(command_prefix="!", intents=intents)
         self.settings = SettingsStore()
         self.coordinator = VoiceCoordinator(self.settings)
+        self._restart_requested = False
+
+    async def request_restart(self) -> None:
+        """Cleanly tear down all sessions/voice connections and signal main() to reboot."""
+        self._restart_requested = True
+        music_cog = self.get_cog("MusicCog")
+        for guild in list(self.guilds):
+            if music_cog is not None:
+                music_cog.get_player(guild.id).clear()
+            try:
+                await self.coordinator.disconnect(guild)
+            except Exception:
+                logger.exception("Error disconnecting guild %s during restart", guild.id)
+        await self.close()
 
     async def setup_hook(self) -> None:
         # Guard against discord.py 2.7.1 + davey 0.2.0 silence bug.
@@ -140,8 +154,12 @@ def main() -> None:
             "Discord Developer Portal -> Bot -> Reset Token."
         )
 
-    bot = SpecBot()
-    bot.run(token, log_handler=None)
+    while True:
+        bot = SpecBot()
+        bot.run(token, log_handler=None)
+        if not bot._restart_requested:
+            break
+        logger.info("Restarting VE.X. bot instance...")
 
 
 if __name__ == "__main__":

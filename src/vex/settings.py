@@ -41,6 +41,7 @@ class GuildSettings:
     panel_channel_id: Optional[int] = None
     panel_message_id: Optional[int] = None
     log_channel_id: Optional[int] = None
+    stay_247: bool = False
 
     def __post_init__(self) -> None:
         if self.voice not in VALID_VOICES:
@@ -55,6 +56,7 @@ class GuildSettings:
         self.panel_channel_id = _optional_int(self.panel_channel_id)
         self.panel_message_id = _optional_int(self.panel_message_id)
         self.log_channel_id = _optional_int(self.log_channel_id)
+        self.stay_247 = bool(self.stay_247)
 
     @classmethod
     def from_dict(cls, raw: Any) -> "GuildSettings":

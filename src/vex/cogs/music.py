@@ -593,6 +593,8 @@ class MusicCog(commands.Cog):
         if before.channel == vc.channel and after.channel != vc.channel:
             humans = [m for m in vc.channel.members if not m.bot]
             if not humans:
+                if self.settings.get(member.guild.id).stay_247:
+                    return
                 self.get_player(member.guild.id).clear()
                 await self.coordinator.disconnect(member.guild)
                 logger.info("Auto-left empty voice channel in guild %s", member.guild.id)

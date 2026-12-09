@@ -162,6 +162,39 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         modal = MemoryEditorModal(bot, 55, ["Call the user Bombo", "Likes synthwave"])
         self.assertEqual(modal.facts_input.default, "Call the user Bombo\nLikes synthwave")
 
+    async def test_stay_247_and_restart_buttons(self) -> None:
+        restart_mock = AsyncMock()
+        bot = SimpleNamespace(
+            settings=self.store,
+            coordinator=self.coord,
+            get_cog=lambda _: None,
+            user=None,
+            request_restart=restart_mock,
+        )
+        guild = SimpleNamespace(id=77, voice_client=None, get_channel=lambda _: None)
+        view = VexPanelView(bot, guild=guild)
+        self.assertEqual(view.stay_247_btn.label, "24/7 Stay: Off")
+
+        admin_inter = SimpleNamespace(
+            guild=guild,
+            user=SimpleNamespace(guild_permissions=SimpleNamespace(manage_guild=True)),
+            response=SimpleNamespace(send_message=AsyncMock()),
+        )
+        await view.stay_247_btn.callback(admin_inter)
+        self.assertTrue(self.store.get(77).stay_247)
+        self.assertEqual(VexPanelView(bot, guild=guild).stay_247_btn.label, "24/7 Stay: On")
+
+        guest_inter = SimpleNamespace(
+            guild=guild,
+            user=SimpleNamespace(guild_permissions=SimpleNamespace(manage_guild=False)),
+            response=SimpleNamespace(send_message=AsyncMock()),
+        )
+        await view.restart_btn.callback(guest_inter)
+        restart_mock.assert_not_awaited()
+
+        await view.restart_btn.callback(admin_inter)
+        restart_mock.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()
