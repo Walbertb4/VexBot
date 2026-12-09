@@ -48,7 +48,7 @@
   - Implement persistent `VexPanelView` (5 rows, `custom_id`s registered in `setup_hook`), `VolumesSensitivityModal`, ephemeral `MemoryManagerView` + `AddMemoryModal` / `RemoveMemoryModal`, `manage_guild` permission gate for settings/memory, and `on_message` single-panel channel cleaner.
   - Verify with `tests/test_panel.py` (embed rendering, persistent view states, modal validation, permission gating).
 
-- [ ] **Step 8 — Entry Point Cutover, Legacy Cleanup & Ubuntu Deploy (`main.py`)**
+- [x] **Step 8 — Entry Point Cutover, Legacy Cleanup & Ubuntu Deploy (`main.py`)**
   - Create clean `main.py` (`message_content = True`, `voice_states = True`, persistent view registration, guild command sync, `davey` version guard, `voice_recv.opus` log level `ERROR`).
   - Delete obsolete root-level legacy files (`bot.py`, `audio.py`, `memory.py`, `wake_word.py`, `cogs/`) so only the clean `src/vex/` architecture remains.
   - Run full unit test suite (`python -m unittest discover -s tests -v`), verify `~/specbot` Ubuntu deployment instructions.
