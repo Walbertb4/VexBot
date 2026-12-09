@@ -23,7 +23,7 @@
   - Build per-guild `VoiceCoordinator`: single `VoiceRecvClient` owner, strict **FIFO AI speech queue** (`WakeWord`, `LiveSession`, `/askvoice`), `/read` immediate overlay bypass, live volume updates, and panel-refresh callback hook.
   - Verify with `tests/test_coordinator.py` (FIFO ordering under concurrent requests, `LiveSession` mute/unmute around `/askvoice`, `/read` bypassing FIFO).
 
-- [ ] **Step 4 — VE.X. Discord Agent Tools (`src/vex/tools.py`)**
+- [x] **Step 4 — VE.X. Discord Agent Tools (`src/vex/tools.py`)**
   - Implement all Gemini Live tool declarations & executors:
     - Music: `play_music`, `skip_music(count, all)`, `stop_music`, `set_volume`, `get_music_queue`
     - Memory: `remember_fact`, `forget_fact`
