@@ -86,6 +86,8 @@ class VoiceCoordinator:
 
         if not vc or not vc.is_connected():
             vc = await channel.connect(cls=voice_recv.VoiceRecvClient)
+            if self.settings.get(guild.id).last_voice_channel_id != channel.id:
+                self.settings.update(guild.id, last_voice_channel_id=channel.id)
             self.notify_state_change(guild.id)
             return vc
 
@@ -93,11 +95,15 @@ class VoiceCoordinator:
             if not allow_move_while_playing and vc.is_playing():
                 raise RuntimeError("Bot is currently playing in another voice channel.")
             await vc.move_to(channel)
+            if self.settings.get(guild.id).last_voice_channel_id != channel.id:
+                self.settings.update(guild.id, last_voice_channel_id=channel.id)
             self.notify_state_change(guild.id)
         return vc
 
-    async def disconnect(self, guild: discord.Guild) -> bool:
+    async def disconnect(self, guild: discord.Guild, *, clear_last_channel: bool = False) -> bool:
         await self.stop_session(guild.id)
+        if clear_last_channel and self.settings.get(guild.id).last_voice_channel_id is not None:
+            self.settings.update(guild.id, last_voice_channel_id=None)
         vc = guild.voice_client
         if not vc or not vc.is_connected():
             self.notify_state_change(guild.id)

@@ -141,8 +141,27 @@ class SpecBot(commands.Bot):
     async def on_ready(self) -> None:
         logger.info("Logged in as %s (ID: %s)", self.user, self.user.id if self.user else "?")
         panel_cog = self.get_cog("PanelCog")
-        if panel_cog is not None:
-            for guild in self.guilds:
+        live_cog = self.get_cog("LiveCog")
+        for guild in self.guilds:
+            cfg = self.settings.get(guild.id)
+            if (
+                cfg.stay_247
+                and cfg.last_voice_channel_id
+                and (not guild.voice_client or not guild.voice_client.is_connected())
+            ):
+                channel = guild.get_channel(cfg.last_voice_channel_id)
+                if isinstance(channel, discord.VoiceChannel):
+                    try:
+                        vc = await self.coordinator.ensure_connected(channel)
+                        if live_cog is not None:
+                            await live_cog.start_wake_session(guild, vc, cfg.log_channel_id)
+                        await self.coordinator.send_log(
+                            guild, f"**VE.X.** Auto-rejoined **{channel.name}** (24/7 Stay)."
+                        )
+                        logger.info("24/7 auto-rejoined %s in guild %s", channel.name, guild.id)
+                    except Exception:
+                        logger.exception("24/7 auto-rejoin failed in guild %s", guild.id)
+            if panel_cog is not None:
                 await panel_cog.refresh_panel(guild.id)
 
 

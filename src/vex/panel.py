@@ -418,7 +418,7 @@ class VexPanelView(discord.ui.LayoutView):
             music_cog = self.bot.get_cog("MusicCog")
             if music_cog is not None:
                 music_cog.get_player(guild.id).clear()
-            await self.bot.coordinator.disconnect(guild)
+            await self.bot.coordinator.disconnect(guild, clear_last_channel=True)
             await interaction.followup.send("Disconnected from voice.", ephemeral=True)
             return
 

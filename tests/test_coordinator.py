@@ -239,6 +239,24 @@ class VoiceCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.coord.send_log(guild, "Now playing: Test"))
         log_ch.send.assert_awaited_once()
 
+    async def test_last_voice_channel_persistence_and_disconnect_flags(self) -> None:
+        vc = FakeVoiceClient()
+        guild = SimpleNamespace(id=30, voice_client=None)
+        channel = SimpleNamespace(id=9001, guild=guild, connect=AsyncMock(return_value=vc))
+
+        await self.coord.ensure_connected(channel)
+        self.assertEqual(self.store.get(30).last_voice_channel_id, 9001)
+
+        # Restart disconnect keeps last_voice_channel_id for 24/7 auto-rejoin
+        guild.voice_client = vc
+        await self.coord.disconnect(guild, clear_last_channel=False)
+        self.assertEqual(self.store.get(30).last_voice_channel_id, 9001)
+
+        # Explicit user leave clears last_voice_channel_id
+        vc._connected = True
+        await self.coord.disconnect(guild, clear_last_channel=True)
+        self.assertIsNone(self.store.get(30).last_voice_channel_id)
+
 
 if __name__ == "__main__":
     unittest.main()

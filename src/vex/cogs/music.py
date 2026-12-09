@@ -730,7 +730,7 @@ class MusicCog(commands.Cog):
             await interaction.response.send_message("Bot is not in a voice channel.", ephemeral=True)
             return
         self.get_player(interaction.guild.id).clear()
-        await self.coordinator.disconnect(interaction.guild)
+        await self.coordinator.disconnect(interaction.guild, clear_last_channel=True)
         await interaction.response.send_message("Stopped playback and disconnected.", ephemeral=True)
 
     @app_commands.command(name="shuffle", description="Shuffle the upcoming tracks in the queue.")
