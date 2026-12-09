@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 import tempfile
 import unittest
@@ -65,10 +66,13 @@ class LiveSessionsTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(stream.feed(b"\x00" * CHUNK_BYTES))
 
     def test_sherpa_onnx_vex_positive_and_negative(self) -> None:
-        pos = Path(r"C:\Users\batue\OneDrive\Desktop\TaskVex\v1\runtime\wake-positive.wav")
-        neg = Path(r"C:\Users\batue\OneDrive\Desktop\TaskVex\v1\runtime\wake-negative.wav")
+        sample_dir = os.getenv("VEX_WAKE_SAMPLE_DIR", "").strip()
+        if not sample_dir:
+            self.skipTest("Set VEX_WAKE_SAMPLE_DIR to run wake-word wav sample test")
+        pos = Path(sample_dir) / "wake-positive.wav"
+        neg = Path(sample_dir) / "wake-negative.wav"
         if not (pos.is_file() and neg.is_file() and model_home().is_dir()):
-            self.skipTest("TaskVex sample wavs not present")
+            self.skipTest("Wake-word sample wavs or local model not present")
         detector = VexWakeWord()
         stream_a = detector.create_stream()
         stream_b = detector.create_stream()
