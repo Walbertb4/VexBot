@@ -36,7 +36,7 @@
   - Port `DaveGeminiSink`, `WakeWordSession`, and `LiveSession` into `src/vex/live_sessions.py`, wired cleanly into `VoiceCoordinator` (FIFO queue + independent `ai_volume` / `chime_volume` + `tools.py`).
   - Verify with `tests/test_live.py` (wake-word positive/negative, session lifecycle, clean stop).
 
-- [ ] **Step 6 — Music, TTS & AI Cogs (`src/vex/cogs/music.py`, `tts.py`, `ai.py`, `live.py`)**
+- [x] **Step 6 — Music, TTS & AI Cogs (`src/vex/cogs/music.py`, `tts.py`, `ai.py`, `live.py`)**
   - Rebuild all 4 cogs on top of `VoiceCoordinator` and `GuildSettings`:
     - `music.py`: fast `yt-dlp`, prefetch, `/play`, `/skip [count|all]`, `/queue`, `/pause`, `/resume`, `/stop`, `/shuffle`, `/loop`, `/remove`, `/volume` (all reading `music_volume` default, updating panel).
     - `tts.py`: `/read` using immediate overlay bypass + `tts_volume` default.
